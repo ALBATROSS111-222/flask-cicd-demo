@@ -1,0 +1,67 @@
+# 金丝雀发布（Canary Release）配置示例
+# 说明：使用 Argo Rollouts 实现按流量比例逐步放量的金丝雀发布。
+# 1) 先把 10% 流量切给新版本，观察 5 分钟；
+# 2) 再逐步提升到 30%、60%，每档暂停 10 分钟；
+# 3) 每一步都用 Prometheus 的请求成功率做自动分析，成功率低于 95% 自动回滚；
+# 4) 全部指标达标后提升到 100%，完成发布。
+
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: flask-cicd-demo
+spec:
+  replicas: 10
+  selector:
+    matchLabels:
+      app: flask-cicd-demo
+  template:
+    metadata:
+      labels:
+        app: flask-cicd-demo
+    spec:
+      containers:
+        - name: flask-cicd-demo
+          image: albatross666/flask-cicd-demo:latest
+          ports:
+            - containerPort: 8000
+  strategy:
+    canary:
+      # 金丝雀流量路由由 Argo Rollouts 的 service 与 ingress 控制
+      stableService: flask-cicd-demo-stable
+      canaryService: flask-cicd-demo-canary
+      steps:
+        - setWeight: 10
+        - pause:
+            duration: 5m
+        - analysis:
+            templates:
+              - templateName: success-rate
+            args:
+              - name: service
+                value: flask-cicd-demo
+        - setWeight: 30
+        - pause:
+            duration: 10m
+        - setWeight: 60
+        - pause:
+            duration: 10m
+        - setWeight: 100
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+spec:
+  metrics:
+    - name: success-rate
+      # 每分钟采样一次，成功率低于 95% 连续 3 次即判定失败并自动回滚
+      interval: 1m
+      successCondition: result[0] >= 0.95
+      failureLimit: 3
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc:9090
+          query: |
+            sum(rate(http_requests_total{app="flask-cicd-demo",status=~"2.."}[1m]))
+            /
+            sum(rate(http_requests_total{app="flask-cicd-demo"}[1m]))
