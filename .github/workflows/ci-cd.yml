@@ -78,6 +78,9 @@ jobs:
         with:
           context: .
           push: true
+          # ACR 个人版不兼容 Buildx 默认生成的 OCI 证明清单，需关闭 provenance/SBOM
+          provenance: false
+          sbom: false
           tags: |
             ${{ env.ACR_IMAGE }}:latest
             ${{ env.ACR_IMAGE }}:${{ github.sha }}
